@@ -39,3 +39,135 @@
 1. `01-clean-install` — создан после установки ОС и обновления пакетов.
 2. `02-keys-configured` — создан после настройки SSH-ключей и файла `config` на хосте.
 3. `03-ssh-hardened` — создан после ужесточения конфигурации SSH.
+
+## 8. Веб-сервер
+
+### Установка
+
+Используемый пакет: nginx.
+
+```bash
+sudo apt update
+sudo apt install -y nginx rsync
+```
+
+### Конфигурация
+
+- Основная конфигурация: `/etc/nginx/nginx.conf`.
+- Конфигурация ресурса: `/etc/nginx/sites-available/devops-site`.
+- Активная конфигурация: `/etc/nginx/sites-enabled/devops-site`.
+- Доменное имя: `devops.local`.
+- Порт HTTP: 80.
+- Порт HTTPS: 443.
+- HTTP перенаправляется на HTTPS с кодом 301.
+- Поддерживаемые протоколы: TLSv1.2 и TLSv1.3.
+- Стандартный ресурс Nginx отключён.
+
+### Каталог ресурса
+
+```bash
+sudo mkdir -p /var/www/devops-site
+sudo chown -R devops:devops /var/www/devops-site
+sudo find /var/www/devops-site -type d -exec chmod 755 {} \;
+sudo find /var/www/devops-site -type f -exec chmod 644 {} \;
+```
+
+Владелец: devops.
+
+Группа: devops.
+
+Права каталогов: 755.
+
+Права файлов: 644.
+
+### Формирование TLS-сертификата
+
+```bash
+sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout /etc/ssl/private/devops.key \
+  -out /etc/ssl/certs/devops.crt \
+  -subj "/CN=devops.local" \
+  -addext "subjectAltName=DNS:devops.local"
+```
+
+Срок действия сертификата: 365 дней.
+
+Сертификат: `/etc/ssl/certs/devops.crt`.
+
+Закрытый ключ: `/etc/ssl/private/devops.key`.
+
+```bash
+sudo chown root:root /etc/ssl/private/devops.key
+sudo chmod 600 /etc/ssl/private/devops.key
+sudo chmod 644 /etc/ssl/certs/devops.crt
+```
+
+### Конфигурация ресурса Nginx
+
+Файл `/etc/nginx/sites-available/devops-site`:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name devops.local;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name devops.local;
+
+    ssl_certificate /etc/ssl/certs/devops.crt;
+    ssl_certificate_key /etc/ssl/private/devops.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    root /var/www/devops-site;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    error_page 404 /404.html;
+
+    access_log /var/log/nginx/devops-site.access.log;
+    error_log /var/log/nginx/devops-site.error.log;
+}
+```
+
+### Активация ресурса
+
+```bash
+sudo ln -s /etc/nginx/sites-available/devops-site \
+/etc/nginx/sites-enabled/devops-site
+
+sudo rm -f /etc/nginx/sites-enabled/default
+
+sudo nginx -t
+sudo systemctl enable nginx
+sudo systemctl reload nginx
+```
+
+### Доставка содержимого
+
+Доставка содержимого выполняется с хостовой системы посредством сценария:
+
+```bash
+bash scripts/deploy.sh
+```
+
+### Проверка работоспособности
+
+```bash
+systemctl is-active nginx
+sudo nginx -t
+```
+
+Проверка с хостовой системы:
+
+```bash
+curl --cacert ~/devops.crt -I https://devops.local
+```

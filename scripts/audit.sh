@@ -43,3 +43,41 @@ awk -F: ' $3>=1000 && $3<65534 {printf " %s (uid=%s)\n",$1,$3}' /etc/passwd
 
 echo "Пройдено: $PASS, не пройдено: $FAIL"  
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1
+
+echo
+echo "[4] Веб-сервер"
+
+CERT_MIN_SECONDS="${CERT_MIN_SECONDS:-2592000}"
+
+check_nginx_active() {
+    systemctl is-active --quiet nginx
+}
+
+check_nginx_config() {
+    sudo nginx -t
+}
+
+check_nginx_certificate() {
+    openssl x509 \
+        -in /etc/ssl/certs/devops.crt \
+        -noout \
+        -checkend "$CERT_MIN_SECONDS"
+}
+
+check_nginx_permissions() {
+    local writable
+    local key_mode
+
+    writable="$(find /var/www/devops-site -perm -o+w)" \
+        || return 1
+
+    key_mode="$(sudo stat -c '%a' \
+        /etc/ssl/private/devops.key)" || return 1
+
+    [[ -z "$writable" && "$key_mode" == "600" ]]
+}
+
+check "Служба nginx активна" check_nginx_active
+check "Конфигурация nginx корректна" check_nginx_config
+check "Сертификат действителен ещё минимум 30 дней" check_nginx_certificate
+check "Права файлов сайта и ключа корректны" check_nginx_permissions
