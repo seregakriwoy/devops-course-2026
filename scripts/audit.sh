@@ -41,5 +41,44 @@ check "Политика по умолчанию для входящих - deny" 
 echo "[3] Учётные записи" 
 awk -F: ' $3>=1000 && $3<65534 {printf " %s (uid=%s)\n",$1,$3}' /etc/passwd
 
+echo "[5] Контейнеризация"
+
+# Проверка 1. Служба Docker
+check "Служба docker активна" "active" \
+    "$(systemctl is-active docker)"
+
+# Проверка 2. Состояние PostgreSQL
+DB_HEALTH=$(docker inspect \
+    -f '{{.State.Health.Status}}' app-db-1 2>/dev/null)
+
+check "Контейнер СУБД находится в состоянии healthy" \
+    "healthy" "$DB_HEALTH"
+
+# Проверка 3. Отсутствие публичных портов
+SOCKETS=$(ss -tln)
+SS_RESULT=$?
+
+PUBLIC_PORTS=$(printf '%s\n' "$SOCKETS" | awk '
+    $4 ~ /:(5000|5432)$/ &&
+    $4 !~ /^127\.0\.0\.1:(5000|5432)$/ {
+        print $4
+    }
+')
+
+if [[ "$SS_RESULT" == "0" && -z "$PUBLIC_PORTS" ]]; then
+    PORTS_RESULT=0
+else
+    PORTS_RESULT=1
+fi
+
+check "Порты 5000 и 5432 не опубликованы на внешних адресах" \
+    "0" "$PORTS_RESULT"
+
+# Проверка 4. Права файла .env
+ENV_MODE=$(stat -c '%a' "$HOME/app/.env" 2>/dev/null)
+
+check "Права файла .env равны 600" \
+    "600" "$ENV_MODE"
+
 echo "Пройдено: $PASS, не пройдено: $FAIL"  
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1
