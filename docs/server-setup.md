@@ -40,171 +40,134 @@
 2. `02-keys-configured` — создан после настройки SSH-ключей и файла `config` на хосте.
 3. `03-ssh-hardened` — создан после ужесточения конфигурации SSH.
 
-## 9. Контейнеризация
+## 8. Веб-сервер
 
-### 9.1. Установка Docker Engine
+### Установка
 
-Docker Engine установлен из официального репозитория Docker для Ubuntu:
-
-https://download.docker.com/linux/ubuntu
-
-Инструкция по установке:
-
-https://docs.docker.com/engine/install/ubuntu/
-
-Установленные пакеты:
-
-- docker-ce;
-- docker-ce-cli;
-- containerd.io;
-- docker-buildx-plugin;
-- docker-compose-plugin.
-
-Версия Docker Engine: 29.10.1.
-
-Версия Docker Compose: 5.8.1.
-
-Служба Docker включена в автозагрузку:
+Используемый пакет: nginx.
 
 ```bash
-sudo systemctl enable --now docker
+sudo apt update
+sudo apt install -y nginx rsync
 ```
 
-### 9.2. Права пользователей
+### Конфигурация
 
-Для запуска контейнеров без sudo пользователь devops добавлен в группу docker:
+- Основная конфигурация: `/etc/nginx/nginx.conf`.
+- Конфигурация ресурса: `/etc/nginx/sites-available/devops-site`.
+- Активная конфигурация: `/etc/nginx/sites-enabled/devops-site`.
+- Доменное имя: `devops.local`.
+- Порт HTTP: 80.
+- Порт HTTPS: 443.
+- HTTP перенаправляется на HTTPS с кодом 301.
+- Поддерживаемые протоколы: TLSv1.2 и TLSv1.3.
+- Стандартный ресурс Nginx отключён.
+
+### Каталог ресурса
 
 ```bash
-sudo usermod -aG docker devops
+sudo mkdir -p /var/www/devops-site
+sudo chown -R devops:devops /var/www/devops-site
+sudo find /var/www/devops-site -type d -exec chmod 755 {} \;
+sudo find /var/www/devops-site -type f -exec chmod 644 {} \;
 ```
 
-После добавления необходимо открыть новую SSH-сессию.
+Владелец: devops.
 
-Участники группы docker: docker:x:983:devops.
-### 9.3. Расположение проекта
+Группа: devops.
 
-Каталог проекта на сервере: `/home/devops/app/`.
+Права каталогов: 755.
 
-Исходные файлы хранятся в каталоге `app/` репозитория devops-course-2026.
+Права файлов: 644.
 
-Состав проекта:
-
-- `app.py` — приложение Flask;
-- `requirements.txt` — зависимости Python;
-- `Dockerfile` — описание образа приложения;
-- `.dockerignore` — исключения из контекста сборки;
-- `docker-compose.yml` — конфигурация сервисов;
-- `.env.example` — шаблон переменных окружения;
-- `.env` — переменные окружения и пароль PostgreSQL.
-
-Доставка файлов выполняется с хостовой системы:
+### Формирование TLS-сертификата
 
 ```bash
-rsync -avz --delete --exclude=.env \
---chmod=D755,F644 app/ devops:app/
+sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout /etc/ssl/private/devops.key \
+  -out /etc/ssl/certs/devops.crt \
+  -subj "/CN=devops.local" \
+  -addext "subjectAltName=DNS:devops.local"
 ```
 
-### 9.4. Переменные окружения
+Срок действия сертификата: 365 дней.
 
-Файл `/home/devops/app/.env` создаётся непосредственно на сервере:
+Сертификат: `/etc/ssl/certs/devops.crt`.
+
+Закрытый ключ: `/etc/ssl/private/devops.key`.
 
 ```bash
-cd ~/app
-cp .env.example .env
-chmod 600 .env
-sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" .env
+sudo chown root:root /etc/ssl/private/devops.key
+sudo chmod 600 /etc/ssl/private/devops.key
+sudo chmod 644 /etc/ssl/certs/devops.crt
 ```
 
-Владелец файла — devops. Права доступа — 600.
+### Конфигурация ресурса Nginx
 
-Переменные окружения:
-
-- POSTGRES_DB=app
-- POSTGRES_USER=app
-- POSTGRES_PASSWORD — случайный пароль;
-- DB_HOST=db
-
-Файл `.env` исключён из Git и контекста сборки Docker. Пароль не публикуется в документации.
-
-### 9.5. Запуск приложения
-
-```bash
-cd ~/app
-docker compose up -d --build
-```
-
-Используемые образы:
-
-- python:3.12-slim — базовый образ приложения;
-- devops-app:1.0 — образ приложения;
-- postgres:16-alpine — образ СУБД.
-
-Сервисы Docker Compose:
-
-- app — Flask-приложение под управлением Gunicorn;
-- db — PostgreSQL.
-
-Сеть проекта: backend (app_backend).
-
-Порт приложения публикуется только на локальном интерфейсе:
-
-```yaml
-ports:
-  - "127.0.0.1:5000:5000"
-```
-
-Порт PostgreSQL 5432 не публикуется на хосте.
-
-Именованный том: db_data (app_db_data).
-
-Путь подключения тома внутри контейнера: `/var/lib/postgresql/data`.
-
-Команда docker compose down сохраняет том. Команда docker compose down -v удаляет том вместе с данными.
-
-### 9.6. Обратный прокси-сервер
-
-Конфигурация Nginx расположена в `/etc/nginx/sites-available/devops-site`.
-
-В блок HTTPS добавлена следующая конфигурация:
+Файл `/etc/nginx/sites-available/devops-site`:
 
 ```nginx
-location /app/ {
-    proxy_pass http://127.0.0.1:5000/;
-    proxy_set_header Host              $host;
-    proxy_set_header X-Real-IP         $remote_addr;
-    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+server {
+    listen 80;
+    listen [::]:80;
+    server_name devops.local;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name devops.local;
+
+    ssl_certificate /etc/ssl/certs/devops.crt;
+    ssl_certificate_key /etc/ssl/private/devops.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    root /var/www/devops-site;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    error_page 404 /404.html;
+
+    access_log /var/log/nginx/devops-site.access.log;
+    error_log /var/log/nginx/devops-site.error.log;
 }
 ```
 
-Применение конфигурации:
+### Активация ресурса
 
 ```bash
-sudo nginx -t && sudo systemctl reload nginx
+sudo ln -s /etc/nginx/sites-available/devops-site \
+/etc/nginx/sites-enabled/devops-site
+
+sudo rm -f /etc/nginx/sites-enabled/default
+
+sudo nginx -t
+sudo systemctl enable nginx
+sudo systemctl reload nginx
 ```
 
-Приложение доступно по адресу `https://devops.local/app/`.
+### Доставка содержимого
 
-Проверка работоспособности приложения доступна по адресу `https://devops.local/app/health`.
-
-Статический ресурс по адресу `https://devops.local/` сохранён.
-
-### 9.7. Проверка работоспособности
-
-На сервере:
+Доставка содержимого выполняется с хостовой системы посредством сценария:
 
 ```bash
-cd ~/app
-docker compose ps
-docker compose exec app id
-docker compose exec app getent hosts db
-sudo ss -tlnp
+bash scripts/deploy.sh
 ```
 
-На хостовой системе:
+### Проверка работоспособности
 
 ```bash
-curl --cacert ~/devops.crt https://devops.local/app/
-curl --cacert ~/devops.crt https://devops.local/app/health
-curl --cacert ~/devops.crt -I https://devops.local/
+systemctl is-active nginx
+sudo nginx -t
+```
+
+Проверка с хостовой системы:
+
+```bash
+curl --cacert ~/devops.crt -I https://devops.local
 ```
