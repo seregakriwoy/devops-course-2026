@@ -1,0 +1,6 @@
+---
+app_image: "ghcr.io/seregakriwoy/devops-ci-app-pr10"
+app_tag: "75b7c6958a4603e0286f65f96edf045e9b3aa551"
+app_container_name: "devops-ci-app"
+app_host_port: 5000
+app_internal_port: 5000
