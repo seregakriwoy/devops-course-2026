@@ -171,3 +171,22 @@ sudo nginx -t
 ```bash
 curl --cacert ~/devops.crt -I https://devops.local
 ```
+
+## 10. Ansible
+
+Управляющий узел — WSL, проект — `ansible/`. Управляемый узел — Ubuntu 26.04 pr11, 192.168.56.101:22.
+Для inventory/bootstrap.ini заранее установите открытый ключ devops_vm.pub пользователю student.
+После настройки используйте inventory/prod.ini, пользователя devops и ключ ~/.ssh/devops_vm.
+Роль base устанавливает зависимости и Docker CE, ssh настраивает ключи, sudo и UFW,
+nginx проксирует HTTP с порта 80, app запускает контейнер и проверяет /health.
+Образ `ghcr.io/seregakriwoy/devops-ci-app-pr10:75b7c6958a4603e0286f65f96edf045e9b3aa551`. Публикация 127.0.0.1:5000 → 5000/tcp.
+Проверка с управляющего узла — `curl -fsS http://192.168.56.101/health`.
+
+```bash
+source ~/.pr11-26-state/ansible13/bin/activate
+cd ansible
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook -i inventory/bootstrap.ini site.yml --ask-become-pass
+ansible-playbook site.yml
+ansible-playbook verify.yml
+```
